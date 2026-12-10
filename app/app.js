@@ -1,5 +1,5 @@
-import { createStore, DEMO, toEmail } from './data.js?v=1796872487';
-import { parseLine, parseLines, toLine, formatIngredient, formatQty, amountText, scaleQty, AISLES, guessAisle, itemKey } from './ingredients.js?v=1796872487';
+import { createStore, DEMO, toEmail } from './data.js?v=1796873804';
+import { parseLine, parseLines, toLine, formatIngredient, formatQty, amountText, scaleQty, AISLES, guessAisle, itemKey } from './ingredients.js?v=1796873804';
 
 // Capture auth links (invite / password reset) before Supabase consumes the URL.
 const NEEDS_PASSWORD = /type=(invite|recovery)/.test(location.hash);
@@ -7,6 +7,8 @@ const NEEDS_PASSWORD = /type=(invite|recovery)/.test(location.hash);
 const app = document.getElementById('app');
 let store, user;
 const ui = { search: '', tag: '', sort: 'new' };
+let selecting = false;
+const selected = new Set();
 
 // ---------- helpers ----------
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -30,6 +32,31 @@ function header(title, back = '#/') {
     <h1>${esc(title)}</h1>
     <span class="bar-spacer"></span>
   </header>${DEMO ? '<div class="demo">Demo mode: data is saved in this browser only</div>' : ''}`;
+}
+
+// ---------- dates ----------
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const fromYmd = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const mondayOf = d => addDays(new Date(d.getFullYear(), d.getMonth(), d.getDate()), -((d.getDay() + 6) % 7));
+const dayLabel = s => fromYmd(s).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+const MEALS = ['breakfast', 'lunch', 'dinner', 'snack'];
+const MEAL_ICON = { breakfast: '🍳', lunch: '🥪', dinner: '🍽️', snack: '🍎' };
+const cap = s => s[0].toUpperCase() + s.slice(1);
+
+// ---------- modal ----------
+function modal(title, body) {
+  const wrap = document.createElement('div');
+  wrap.className = 'modal-bg';
+  wrap.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <div class="modal-head"><h2>${esc(title)}</h2><button class="modal-x" aria-label="Close">✕</button></div>
+    <div class="modal-body">${body}</div></div>`;
+  document.body.appendChild(wrap);
+  document.body.classList.add('noscroll');
+  const close = () => { wrap.remove(); document.body.classList.remove('noscroll'); };
+  wrap.onclick = e => { if (e.target === wrap) close(); };
+  wrap.querySelector('.modal-x').onclick = close;
+  return { el: wrap, close, $: sel => wrap.querySelector(sel), $$: sel => [...wrap.querySelectorAll(sel)] };
 }
 
 async function loadPhotos(root = app) {
@@ -126,25 +153,134 @@ function viewNotFamily() {
   $('#out').onclick = () => store.auth.signOut();
 }
 
-// ---------- home ----------
+// ---------- home: calendar + tiles ----------
+let calWeek = mondayOf(new Date());
+
 async function viewHome() {
-  const [recipes, grocery] = await Promise.all([store.recipes.list(), store.grocery.list()]);
-  const toBuy = grocery.filter(g => !g.checked).length;
+  const from = ymd(calWeek), to = ymd(addDays(calWeek, 6));
+  const [recipes, grocery, plans] = await Promise.all([store.recipes.list(), store.grocery.list(), store.plan.list(from, to)]);
+  const rmap = new Map(recipes.map(r => [r.id, r]));
+  const toBuy = groupGrocery(grocery).filter(g => !g.checked).length;
+  const today = ymd(new Date());
   const hour = new Date().getHours();
   const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const range = `${fromYmd(from).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${fromYmd(to).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+  const isThisWeek = from === ymd(mondayOf(new Date()));
+
+  const days = [...Array(7)].map((_, i) => ymd(addDays(calWeek, i)));
+  const dayHtml = d => {
+    const list = plans.filter(p => p.day === d).sort((a, b) => MEALS.indexOf(a.meal) - MEALS.indexOf(b.meal));
+    const dt = fromYmd(d);
+    return `<div class="cday ${d === today ? 'today' : ''} ${d < today ? 'past' : ''}">
+      <div class="cday-head"><span class="cdow">${dt.toLocaleDateString(undefined, { weekday: 'short' })}</span><span class="cnum">${dt.getDate()}</span></div>
+      <div class="cday-meals">
+        ${list.map(p => { const r = rmap.get(p.recipe_id); return `<button class="cmeal m-${p.meal}" data-id="${p.id}"><span class="cmeal-k">${MEAL_ICON[p.meal]}</span><span class="cmeal-t">${esc(r ? r.title : p.title || 'Meal')}</span></button>`; }).join('')}
+        <button class="cadd" data-day="${d}" aria-label="Add a meal on ${dt.toDateString()}">＋</button>
+      </div>
+    </div>`;
+  };
+
   app.innerHTML = `${DEMO ? '<div class="demo">Demo mode: data is saved in this browser only</div>' : ''}
   <main class="wrap">
     <div class="home-top">
       <div><p class="muted">${hello}</p><h1 class="big">Family Dashboard</h1></div>
       ${DEMO ? '' : '<button class="link" id="out">Sign out</button>'}
     </div>
+    <section class="cal card">
+      <div class="cal-head">
+        <div><h2>Meal calendar</h2><p class="muted small">${range}</p></div>
+        <div class="cal-nav">
+          <button class="btn sm" id="wprev" aria-label="Previous week">‹</button>
+          <button class="btn sm" id="wtoday" ${isThisWeek ? 'disabled' : ''}>This week</button>
+          <button class="btn sm" id="wnext" aria-label="Next week">›</button>
+        </div>
+      </div>
+      <div class="cal-grid">${days.map(dayHtml).join('')}</div>
+    </section>
     <div class="tiles">
       <a class="tile t-recipes" href="#/recipes"><span class="tile-icon">🍲</span><span class="tile-name">Recipes</span><span class="tile-sub">${recipes.length} saved</span></a>
       <a class="tile t-grocery" href="#/grocery"><span class="tile-icon">🛒</span><span class="tile-name">Grocery list</span><span class="tile-sub">${toBuy ? `${toBuy} to buy` : grocery.length ? 'All done' : 'Empty'}</span></a>
       <div class="tile t-soon"><span class="tile-icon">＋</span><span class="tile-name">More soon</span><span class="tile-sub">Ask Claude to add a page</span></div>
     </div>
   </main>`;
+
   const out = $('#out'); if (out) out.onclick = () => store.auth.signOut();
+  $('#wprev').onclick = () => { calWeek = addDays(calWeek, -7); viewHome(); };
+  $('#wnext').onclick = () => { calWeek = addDays(calWeek, 7); viewHome(); };
+  $('#wtoday').onclick = () => { calWeek = mondayOf(new Date()); viewHome(); };
+  $$('.cadd').forEach(b => b.onclick = () => addMealModal(b.dataset.day, recipes));
+  $$('.cmeal').forEach(b => b.onclick = () => { const p = plans.find(x => x.id === b.dataset.id); mealModal(p, rmap.get(p.recipe_id)); });
+}
+
+function addMealModal(day, recipes) {
+  const sorted = [...recipes].sort((a, b) => a.title.localeCompare(b.title));
+  let picked = null;
+  const m = modal(`Add a meal · ${dayLabel(day)}`, `
+    <input type="search" class="msearch" placeholder="Search recipes">
+    <div class="mpick">${sorted.map(r => `<button type="button" class="mrec" data-id="${r.id}">${esc(r.title)}</button>`).join('') || '<p class="muted">No recipes yet.</p>'}</div>
+    <label>Or something else<input name="other" placeholder="e.g. Leftovers, Eating out"></label>
+    <form class="mform">${planFields({ day, servings: '' })}
+      <div class="actions end"><button class="btn primary" type="submit">Add to calendar</button></div></form>`);
+  const srv = m.$('[name=servings]');
+  m.$('.msearch').oninput = e => { const q = e.target.value.toLowerCase(); m.$$('.mrec').forEach(b => b.hidden = !b.textContent.toLowerCase().includes(q)); };
+  m.$$('.mrec').forEach(b => b.onclick = () => {
+    picked = recipes.find(r => r.id === b.dataset.id);
+    m.$$('.mrec').forEach(x => x.classList.toggle('on', x === b));
+    m.$('[name=other]').value = '';
+    srv.value = picked.servings;
+  });
+  m.$('[name=other]').oninput = () => { picked = null; m.$$('.mrec').forEach(x => x.classList.remove('on')); };
+  m.$('.mform').onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const other = m.$('[name=other]').value.trim();
+    if (!picked && !other) return toast('Pick a recipe or type something');
+    const res = await planMeals([picked
+      ? { recipe: picked, day: f.get('day'), meal: f.get('meal'), servings: Number(f.get('servings')) || picked.servings, groceries: !!f.get('groceries') }
+      : { title: other, day: f.get('day'), meal: f.get('meal') }]);
+    m.close();
+    toast(res.items ? `Added to the calendar and ${res.items} items to the grocery list` : 'Added to the calendar');
+    viewHome();
+  };
+}
+
+async function mealModal(p, r) {
+  const linked = (await store.grocery.list()).filter(g => g.plan_id === p.id).length;
+  const m = modal(r ? r.title : p.title || 'Meal', `
+    <p class="muted">${MEAL_ICON[p.meal]} ${cap(p.meal)} · ${dayLabel(p.day)}${r ? ` · ${formatQty(p.servings || r.servings)} servings` : ''}</p>
+    ${r ? `<div class="actions">
+      <a class="btn" href="#/recipe/${r.id}?s=${p.servings || r.servings}">Open recipe</a>
+      <a class="btn primary" href="#/cook/${r.id}?s=${p.servings || r.servings}">👩‍🍳 Cook</a></div>` : ''}
+    <form class="mform">
+      <label>Day<input type="date" name="day" value="${p.day}" required></label>
+      <label>Meal<select name="meal">${MEALS.map(x => `<option value="${x}" ${x === p.meal ? 'selected' : ''}>${MEAL_ICON[x]} ${cap(x)}</option>`).join('')}</select></label>
+      ${r ? `<label>Servings<input type="number" name="servings" min="0.5" step="0.5" value="${esc(p.servings || r.servings)}"></label>` : ''}
+      <p class="muted small">${linked ? `${linked} grocery item${linked === 1 ? '' : 's'} linked to this meal.` : r ? 'No grocery items linked to this meal.' : ''}</p>
+      ${r && !linked ? '<label class="check"><input type="checkbox" name="groceries"> Add ingredients to the grocery list</label>' : ''}
+      <div class="actions end">
+        <button class="btn danger" type="button" id="mremove">Remove</button>
+        <button class="btn primary" type="submit">Save</button>
+      </div>
+    </form>`);
+  m.$$('a.btn').forEach(a => a.addEventListener('click', () => m.close()));
+  m.$('#mremove').onclick = async () => {
+    if (!confirm(linked ? `Remove this meal and its ${linked} grocery items?` : 'Remove this meal?')) return;
+    await removePlanned(p); m.close(); toast('Removed'); viewHome();
+  };
+  m.$('.mform').onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const patch = { day: f.get('day'), meal: f.get('meal') };
+    if (r) patch.servings = Number(f.get('servings')) || r.servings;
+    await store.plan.update(p.id, patch);
+    const np = { ...p, ...patch };
+    if (r && linked && (patch.servings !== p.servings || patch.day !== p.day)) await refreshPlanGroceries(np, r);
+    if (r && !linked && f.get('groceries')) {
+      const fct = (Number(np.servings) || 1) / (Number(r.servings) || 1);
+      await store.grocery.add(ingredientRows(r, fct, { plan_id: p.id, recipe_title: `${r.title} (${dayLabel(np.day)})` }));
+    }
+    m.close(); toast('Saved'); viewHome();
+  };
 }
 
 // ---------- recipes list ----------
@@ -160,8 +296,9 @@ async function viewRecipes() {
       </select>
     </div>
     <div class="chips">${['', ...tags].map(t => `<button class="chip ${ui.tag === t ? 'on' : ''}" data-tag="${esc(t)}">${t ? esc(t) : 'All'}</button>`).join('')}</div>
-    <div id="grid" class="grid"></div>
-    <a class="fab" href="#/new" aria-label="Add recipe">＋</a>
+    <div class="actions"><button class="btn sm" id="selmode">${selecting ? 'Cancel' : '☑︎ Select to plan'}</button></div>
+    <div id="grid" class="grid ${selecting ? 'selecting' : ''}"></div>
+    ${selecting ? '<div class="selbar"><span id="selcount"></span><button class="btn primary" id="selplan">📅 Add to calendar</button></div>' : '<a class="fab" href="#/new" aria-label="Add recipe">＋</a>'}
   </main>`;
   $('#sort').value = ui.sort;
 
@@ -174,7 +311,8 @@ async function viewRecipes() {
     if (ui.sort === 'rating') list.sort((a, b) => (b.rating || 0) - (a.rating || 0));
     if (ui.sort === 'quick') list.sort((a, b) => total(a) - total(b));
     $('#grid').innerHTML = list.length ? list.map(r => `
-      <a class="rcard" href="#/recipe/${r.id}">
+      <a class="rcard ${selected.has(r.id) ? 'sel' : ''}" href="#/recipe/${r.id}" data-id="${r.id}">
+        ${selecting ? `<span class="rcheck">${selected.has(r.id) ? '✓' : ''}</span>` : ''}
         <div class="rphoto">${r.photo_path ? `<img data-path="${esc(r.photo_path)}" alt="">` : '<span>🍽️</span>'}</div>
         <div class="rbody">
           <h3>${esc(r.title)}</h3>
@@ -183,8 +321,20 @@ async function viewRecipes() {
         </div>
       </a>`).join('') : `<p class="empty">${recipes.length ? 'No recipes match.' : 'No recipes yet. Tap ＋ to add one, or ask Claude.'}</p>`;
     loadPhotos($('#grid'));
+    if (selecting) {
+      $$('.rcard').forEach(c => c.onclick = e => {
+        e.preventDefault();
+        const id = c.dataset.id;
+        selected.has(id) ? selected.delete(id) : selected.add(id);
+        draw();
+      });
+      $('#selcount').textContent = selected.size ? `${selected.size} selected` : 'Tap recipes to select';
+      $('#selplan').disabled = !selected.size;
+    }
   };
   draw();
+  $('#selmode').onclick = () => { selecting = !selecting; selected.clear(); viewRecipes(); };
+  const sp = $('#selplan'); if (sp) sp.onclick = () => planModal(recipes.filter(r => selected.has(r.id)));
   $('#q').oninput = e => { ui.search = e.target.value; draw(); };
   $('#sort').onchange = e => { ui.sort = e.target.value; draw(); };
   $$('.chip').forEach(c => c.onclick = () => { ui.tag = c.dataset.tag; $$('.chip').forEach(x => x.classList.toggle('on', x === c)); draw(); });
@@ -209,8 +359,9 @@ async function viewRecipe(id, params) {
     </p>
     <p class="tags">${(r.tags || []).map(t => `<span>${esc(t)}</span>`).join('')}</p>
     <div class="actions">
-      <button class="btn primary" id="cook">👩‍🍳 Cook mode</button>
-      <button class="btn" id="shop">🛒 Add to grocery list</button>
+      <button class="btn primary" id="plan">📅 Add to calendar</button>
+      <button class="btn" id="cook">👩‍🍳 Cook mode</button>
+      <button class="btn" id="shop">🛒 Groceries only</button>
     </div>
     <section class="card">
       <div class="sec-head">
@@ -244,6 +395,7 @@ async function viewRecipe(id, params) {
   $('#minus').onclick = () => { if (servings > step) { servings -= step; drawIngs(); } };
   $('#plus').onclick = () => { servings += step; drawIngs(); };
   $('#cook').onclick = () => go(`#/cook/${r.id}?s=${servings}`);
+  $('#plan').onclick = () => planModal([r], () => servings);
   $('#shop').onclick = async () => { const n = await addRecipeToGrocery(r, factor()); toast(`Added ${n} item${n === 1 ? '' : 's'} to the grocery list`); };
   $('#del').onclick = async () => {
     if (!confirm(`Delete "${r.title}"? This can't be undone.`)) return;
@@ -251,6 +403,38 @@ async function viewRecipe(id, params) {
     await store.photos.remove(r.photo_path);
     toast('Recipe deleted');
     go('#/recipes');
+  };
+}
+
+// Plan one or more recipes on the calendar. Days default to today, tomorrow, ...
+function planModal(list, servingsFor = null) {
+  const today = new Date();
+  const m = modal(list.length === 1 ? 'Add to calendar' : `Plan ${list.length} recipes`, `
+    <form class="mform">
+      ${list.map((r, i) => `<fieldset class="pentry" data-id="${r.id}">
+        ${list.length > 1 ? `<legend>${esc(r.title)}</legend>` : `<p class="muted">${esc(r.title)}</p>`}
+        <div class="row3">
+          <label>Day<input type="date" name="day" value="${ymd(addDays(today, i))}" required></label>
+          <label>Meal<select name="meal">${MEALS.map(x => `<option value="${x}" ${x === 'dinner' ? 'selected' : ''}>${MEAL_ICON[x]} ${cap(x)}</option>`).join('')}</select></label>
+          <label>Servings<input type="number" name="servings" min="0.5" step="0.5" value="${esc(servingsFor ? servingsFor() : r.servings)}"></label>
+        </div>
+      </fieldset>`).join('')}
+      <label class="check"><input type="checkbox" name="groceries" checked> Add ingredients to the grocery list</label>
+      <div class="actions end"><button class="btn primary" type="submit">Add to calendar</button></div>
+    </form>`);
+  m.$('.mform').onsubmit = async e => {
+    e.preventDefault();
+    const groceries = m.$('[name=groceries]').checked;
+    const entries = m.$$('.pentry').map(fs => {
+      const r = list.find(x => x.id === fs.dataset.id);
+      return { recipe: r, day: fs.querySelector('[name=day]').value, meal: fs.querySelector('[name=meal]').value,
+        servings: Number(fs.querySelector('[name=servings]').value) || r.servings, groceries };
+    });
+    const res = await planMeals(entries);
+    m.close();
+    calWeek = mondayOf(fromYmd(entries[0].day));
+    toast(`Planned ${res.meals} meal${res.meals === 1 ? '' : 's'}${res.items ? ` and added ${res.items} grocery items` : ''}`);
+    if (location.hash.startsWith('#/recipes')) { selecting = false; selected.clear(); viewRecipes(); }
   };
 }
 
@@ -403,38 +587,99 @@ async function viewCook(id, params) {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && document.body.classList.contains('cooking')) keepAwake(); });
 
 // ---------- grocery ----------
-async function addRecipeToGrocery(r, factor) {
-  const existing = (await store.grocery.list()).filter(g => !g.checked);
-  const byKey = new Map(existing.map(g => [itemKey(g.name, g.unit), g]));
-  const fresh = [];
-  for (const ing of r.ingredients || []) {
-    const qty = scaleQty(ing.qty, factor);
-    const key = itemKey(ing.item, ing.unit);
-    const hit = byKey.get(key);
-    if (hit && hit.qty !== null && qty !== null) {
-      hit.qty = Number(hit.qty) + qty;
-      if (hit.id) await store.grocery.update(hit.id, { qty: hit.qty, recipe_title: mergeTitles(hit.recipe_title, r.title) });
-    } else if (hit && hit.qty === null && qty === null) {
-      // already on the list with no amount; nothing to add
-    } else {
-      const item = { name: ing.item, qty, unit: ing.unit || null, aisle: ing.aisle || guessAisle(ing.item), recipe_id: r.id, recipe_title: r.title };
-      fresh.push(item); byKey.set(key, item);
-    }
-  }
-  await store.grocery.add(fresh);
-  return (r.ingredients || []).length;
+// Grocery rows are stored one per ingredient per meal, so removing a meal can remove exactly its items.
+// The list view combines rows for the same item.
+function ingredientRows(r, factor, extra = {}) {
+  return (r.ingredients || []).map(ing => ({
+    name: ing.item, qty: scaleQty(ing.qty, factor), unit: ing.unit || null,
+    aisle: ing.aisle || guessAisle(ing.item), recipe_id: r.id, recipe_title: r.title, ...extra,
+  }));
 }
-const mergeTitles = (a, b) => { const s = new Set((a || '').split(' · ').filter(Boolean)); s.add(b); return [...s].join(' · '); };
+async function addRecipeToGrocery(r, factor) {
+  const rows = ingredientRows(r, factor);
+  await store.grocery.add(rows);
+  return rows.length;
+}
+
+// entries: [{ recipe, day, meal, servings, groceries: bool }] or { title, day, meal } for non-recipe entries
+async function planMeals(entries) {
+  const made = await store.plan.add(entries.map(e => ({
+    day: e.day, meal: e.meal || 'dinner', recipe_id: e.recipe?.id || null,
+    title: e.recipe ? null : e.title, servings: e.recipe ? e.servings : null,
+  })));
+  const rows = [];
+  made.forEach((p, i) => {
+    const e = entries[i];
+    if (e.recipe && e.groceries !== false) {
+      const f = (Number(e.servings) || Number(e.recipe.servings) || 1) / (Number(e.recipe.servings) || 1);
+      rows.push(...ingredientRows(e.recipe, f, { plan_id: p.id, recipe_title: `${e.recipe.title} (${dayLabel(e.day)})` }));
+    }
+  });
+  await store.grocery.add(rows);
+  return { meals: made.length, items: rows.length };
+}
+
+async function removePlanned(p) {
+  await store.grocery.removeForPlan(p.id);
+  await store.plan.remove(p.id);
+}
+
+// Re-create a planned meal's grocery rows after a servings or date change (keeps "in cart" state if all were checked).
+async function refreshPlanGroceries(p, recipe) {
+  const old = (await store.grocery.list()).filter(g => g.plan_id === p.id);
+  if (!old.length) return;
+  await store.grocery.removeForPlan(p.id);
+  const f = (Number(p.servings) || Number(recipe.servings) || 1) / (Number(recipe.servings) || 1);
+  const allChecked = old.every(g => g.checked);
+  await store.grocery.add(ingredientRows(recipe, f, { plan_id: p.id, recipe_title: `${recipe.title} (${dayLabel(p.day)})`, checked: allChecked }));
+}
+
+// Shared form for choosing day, meal and servings.
+function planFields({ day, meal = 'dinner', servings, showServings = true, groceries = true }) {
+  return `<label>Day<input type="date" name="day" value="${day}" required></label>
+    <label>Meal<select name="meal">${MEALS.map(m => `<option value="${m}" ${m === meal ? 'selected' : ''}>${MEAL_ICON[m]} ${cap(m)}</option>`).join('')}</select></label>
+    ${showServings ? `<label>Servings<input type="number" name="servings" min="0.5" step="0.5" value="${esc(servings)}"></label>` : ''}
+    <label class="check"><input type="checkbox" name="groceries" ${groceries ? 'checked' : ''}> Add ingredients to the grocery list</label>`;
+}
 
 let groceryEdit = false;
+
+// Combine rows for the same item and unit into one line.
+function groupGrocery(items) {
+  const map = new Map();
+  for (const g of items) {
+    const k = itemKey(g.name, g.unit);
+    let grp = map.get(k);
+    if (!grp) { grp = { key: k, name: g.name, unit: g.unit, aisle: g.aisle || 'Other', ids: [], qty: 0, hasQty: false, noQty: false, sources: new Set(), checked: true }; map.set(k, grp); }
+    grp.ids.push(g.id);
+    if (g.qty !== null && g.qty !== undefined && g.qty !== '') { grp.qty += Number(g.qty); grp.hasQty = true; } else grp.noQty = true;
+    if (g.recipe_title) grp.sources.add(g.recipe_title);
+    if (!g.checked) grp.checked = false;
+  }
+  return [...map.values()];
+}
+
+// "Tikka (Wed, Dec 9)" + "Tikka (Thu, Dec 10)" -> "Tikka (Wed, Dec 9 · Thu, Dec 10)"
+function sourceText(sources) {
+  const byTitle = new Map();
+  for (const src of sources) {
+    const m = src.match(/^(.*) \((.+)\)$/);
+    const [t, d] = m ? [m[1], m[2]] : [src, ''];
+    if (!byTitle.has(t)) byTitle.set(t, []);
+    if (d) byTitle.get(t).push(d);
+  }
+  return [...byTitle].map(([t, ds]) => ds.length ? `${t} (${ds.sort((a, b) => new Date(a + ' 2000') - new Date(b + ' 2000')).join(' · ')})` : t).join(' · ');
+}
+
 async function viewGrocery() {
   const items = await store.grocery.list();
-  const open = items.filter(g => !g.checked), done = items.filter(g => g.checked);
-  const groups = AISLES.map(a => [a, open.filter(g => (g.aisle || 'Other') === a)]).filter(([, l]) => l.length);
-  const row = g => `<li class="gitem ${g.checked ? 'done' : ''}" data-id="${g.id}">
-      <label><input type="checkbox" ${g.checked ? 'checked' : ''}><span class="gname"><b>${esc(amountText(g.qty, g.unit))}</b> ${esc(g.name)}</span></label>
-      ${g.recipe_title ? `<span class="gfrom">${esc(g.recipe_title)}</span>` : ''}
-      ${groceryEdit ? `<select class="gaisle" aria-label="Aisle">${AISLES.map(a => `<option ${a === (g.aisle || 'Other') ? 'selected' : ''}>${a}</option>`).join('')}</select><button class="gdel" aria-label="Remove">✕</button>` : ''}
+  const groups = groupGrocery(items);
+  const open = groups.filter(g => !g.checked), done = groups.filter(g => g.checked);
+  const byAisle = AISLES.map(a => [a, open.filter(g => g.aisle === a)]).filter(([, l]) => l.length);
+  const row = g => `<li class="gitem ${g.checked ? 'done' : ''}" data-ids="${g.ids.join(',')}">
+      <label><input type="checkbox" ${g.checked ? 'checked' : ''}><span class="gname"><b>${esc(g.hasQty ? amountText(g.qty, g.unit) : '')}</b>${g.hasQty && g.noQty ? ' +' : ''} ${esc(g.name)}</span></label>
+      ${g.sources.size ? `<span class="gfrom">${esc(sourceText(g.sources))}</span>` : ''}
+      ${groceryEdit ? `<select class="gaisle" aria-label="Aisle">${AISLES.map(a => `<option ${a === g.aisle ? 'selected' : ''}>${a}</option>`).join('')}</select><button class="gdel" aria-label="Remove">✕</button>` : ''}
     </li>`;
   app.innerHTML = `${header('Grocery list')}
   <main class="wrap narrow">
@@ -446,7 +691,7 @@ async function viewGrocery() {
       <a class="btn" href="#/grocery/add">🍲 Add from recipes</a>
       <button class="btn" id="edit">${groceryEdit ? 'Done editing' : 'Edit list'}</button>
     </div>
-    ${groups.length ? groups.map(([a, l]) => `<section class="aisle"><h3>${a}</h3><ul>${l.map(row).join('')}</ul></section>`).join('') : `<p class="empty">${done.length ? 'Everything is in the cart 🎉' : 'Your list is empty.'}</p>`}
+    ${byAisle.length ? byAisle.map(([a, l]) => `<section class="aisle"><h3>${a}</h3><ul>${l.map(row).join('')}</ul></section>`).join('') : `<p class="empty">${done.length ? 'Everything is in the cart 🎉' : 'Your list is empty. Plan a meal on the calendar or add items above.'}</p>`}
     ${done.length ? `<section class="aisle incart"><h3>In the cart (${done.length})</h3><ul>${done.map(row).join('')}</ul></section>` : ''}
     ${items.length ? `<div class="actions end">
       ${done.length ? '<button class="btn" id="clrdone">Clear checked</button>' : ''}
@@ -461,21 +706,22 @@ async function viewGrocery() {
     viewGrocery().then(() => $('[name=item]').focus());
   };
   $('#edit').onclick = () => { groceryEdit = !groceryEdit; viewGrocery(); };
+  const each = async (ids, fn) => { for (const id of ids) await fn(id); };
   $$('.gitem').forEach(li => {
-    const id = li.dataset.id;
-    $('input[type=checkbox]', li).onchange = async e => { await store.grocery.update(id, { checked: e.target.checked }); viewGrocery(); };
-    const sel = $('.gaisle', li); if (sel) sel.onchange = async e => { await store.grocery.update(id, { aisle: e.target.value }); viewGrocery(); };
-    const del = $('.gdel', li); if (del) del.onclick = async () => { await store.grocery.remove(id); viewGrocery(); };
+    const ids = li.dataset.ids.split(',');
+    $('input[type=checkbox]', li).onchange = async e => { await each(ids, id => store.grocery.update(id, { checked: e.target.checked })); viewGrocery(); };
+    const sel = $('.gaisle', li); if (sel) sel.onchange = async e => { await each(ids, id => store.grocery.update(id, { aisle: e.target.value })); viewGrocery(); };
+    const del = $('.gdel', li); if (del) del.onclick = async () => { await each(ids, id => store.grocery.remove(id)); viewGrocery(); };
   });
   const cd = $('#clrdone'); if (cd) cd.onclick = async () => { await store.grocery.clearChecked(); viewGrocery(); };
-  const ca = $('#clrall'); if (ca) ca.onclick = async () => { if (confirm('Clear the whole list?')) { await store.grocery.clearAll(); viewGrocery(); } };
+  const ca = $('#clrall'); if (ca) ca.onclick = async () => { if (confirm('Clear the whole list? Planned meals stay on the calendar.')) { await store.grocery.clearAll(); viewGrocery(); } };
 }
 
 async function viewGroceryAdd() {
   const recipes = (await store.recipes.list()).sort((a, b) => a.title.localeCompare(b.title));
   app.innerHTML = `${header('Add from recipes', '#/grocery')}
   <main class="wrap narrow">
-    <p class="muted">Pick recipes and servings. Matching ingredients are combined.</p>
+    <p class="muted">Adds ingredients without putting the meal on the calendar. To plan a meal, use the calendar or "Add to calendar" on a recipe.</p>
     <ul class="pick">${recipes.map(r => `<li data-id="${r.id}">
       <label><input type="checkbox"><span>${esc(r.title)}</span></label>
       <input class="srv" type="number" min="0.5" step="0.5" value="${esc(r.servings)}" aria-label="Servings"><span class="muted small">servings</span>

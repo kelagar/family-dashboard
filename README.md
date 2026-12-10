@@ -1,6 +1,8 @@
 # Family Dashboard
 
-A small private website for the family. The home screen holds tiles; the first two are **Recipes** and the **Grocery list**. More pages can be added later.
+A small private website for the family. The home screen opens on a **meal calendar** (week view), with tiles for **Recipes** and the **Grocery list** below. More pages can be added later.
+
+Everything is connected: planning a recipe on the calendar (from the calendar's ＋, a recipe's "Add to calendar", or ticking several recipes) puts its ingredients on the grocery list. Changing servings updates them; removing the meal removes them.
 
 ## What's here
 
@@ -9,12 +11,13 @@ A small private website for the family. The home screen holds tiles; the first t
 | `app/` | The website: plain HTML, CSS and JavaScript, no build step. Upload this folder to the host. |
 | `app/config.js` | Supabase URL and publishable key. Empty = demo mode (data stays in that browser). |
 | `supabase/schema.sql` | Tables, security rules and the photo bucket. Run once on a new project. |
+| `supabase/002_meal_plan.sql` | Meal calendar table, and the link from grocery items to planned meals. Run after schema.sql. |
 | `scripts/export.mjs` | Writes `export/recipes.json` and `export/recipes.md` from the database. |
 | `export/` | Latest plain-text backup of all recipes. |
 
 ## How it works
 
-- **Data:** Supabase (personal account, separate from KNGX Studios). Tables `recipes`, `grocery_items`, `family_members`; photos in the private `recipe-photos` bucket.
+- **Data:** Supabase (personal account, separate from KNGX Studios). Tables `recipes`, `meal_plan`, `grocery_items` (one row per ingredient per planned meal, `plan_id` links it; the list view combines them), `family_members`; photos in the private `recipe-photos` bucket.
 - **Supabase project:** `family-dashboard` (ref `dacypwpbldtxinyzqghb`), personal account. This folder is linked, so `supabase db query --linked "..."` works from here.
 - **Who can get in:** only emails in `family_members`. Everyone shares the same recipes and list.
 - **Usernames:** a sign-in name without `@` means `<name>@icloud.com` (`USERNAME_DOMAIN` in `app/config.js`). Others sign in with their full email.
@@ -30,7 +33,8 @@ Ask in a Claude Code session on the Mac (or over Remote Control), for example:
 - "Add my mom's lentil soup to the recipe app: …ingredients… …steps… tag it soup, vegetarian."
 - "Add this recipe to the app: <link>"
 - "Change the tikka masala to 6 servings and add a note that it's better the next day."
-- "Put the pancake and tikka ingredients on the grocery list."
+- "Plan tikka masala for Friday dinner and pancakes for Saturday breakfast."
+- "What's on the calendar this week?"
 
 Claude writes straight to the database, then refreshes the export.
 

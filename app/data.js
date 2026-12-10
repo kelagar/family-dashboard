@@ -1,8 +1,8 @@
 // Data layer: Supabase when configured, otherwise a browser-only demo store.
-import { SUPABASE_URL, SUPABASE_KEY, USERNAME_DOMAIN } from './config.js?v=1796872487';
+import { SUPABASE_URL, SUPABASE_KEY, USERNAME_DOMAIN } from './config.js?v=1796873804';
 
 export const toEmail = v => (v = v.trim().toLowerCase()).includes('@') ? v : `${v}@${USERNAME_DOMAIN}`;
-import { SAMPLES } from './samples.js?v=1796872487';
+import { SAMPLES } from './samples.js?v=1796873804';
 
 export const DEMO = !SUPABASE_URL || !SUPABASE_KEY;
 
@@ -65,6 +65,13 @@ async function supabaseStore() {
       async remove(id) { ok(await sb.from('grocery_items').delete().eq('id', id)); },
       async clearChecked() { ok(await sb.from('grocery_items').delete().eq('checked', true)); },
       async clearAll() { ok(await sb.from('grocery_items').delete().not('id', 'is', null)); },
+      async removeForPlan(planId) { ok(await sb.from('grocery_items').delete().eq('plan_id', planId)); },
+    },
+    plan: {
+      async list(from, to) { return ok(await sb.from('meal_plan').select('*').gte('day', from).lte('day', to).order('day')); },
+      async add(rows) { return rows.length ? ok(await sb.from('meal_plan').insert(rows).select()) : []; },
+      async update(id, patch) { ok(await sb.from('meal_plan').update(patch).eq('id', id)); },
+      async remove(id) { ok(await sb.from('meal_plan').delete().eq('id', id)); },
     },
   };
 }
@@ -74,11 +81,12 @@ function demoStore() {
   const KEY = 'family-dashboard-demo';
   const load = () => {
     const raw = localStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) { const d = JSON.parse(raw); d.plan ||= []; return d; }
     const now = Date.now();
     const db = {
       recipes: SAMPLES.map((s, i) => ({ ...s, id: crypto.randomUUID(), photo_path: null, created_at: new Date(now - i * 1000).toISOString(), updated_at: new Date(now).toISOString() })),
       grocery: [],
+      plan: [],
     };
     localStorage.setItem(KEY, JSON.stringify(db));
     return db;
@@ -110,7 +118,7 @@ function demoStore() {
         const rec = { ...row, id: crypto.randomUUID(), created_at: now, updated_at: now };
         db.recipes.push(rec); save(db); return clone(rec);
       },
-      async remove(id) { const db = load(); db.recipes = db.recipes.filter(r => r.id !== id); save(db); },
+      async remove(id) { const db = load(); db.recipes = db.recipes.filter(r => r.id !== id); const gone = db.plan.filter(p => p.recipe_id === id).map(p => p.id); db.plan = db.plan.filter(p => p.recipe_id !== id); db.grocery = db.grocery.filter(g => !gone.includes(g.plan_id)); save(db); },
     },
     photos: {
       async upload(file) {
@@ -133,6 +141,17 @@ function demoStore() {
       async remove(id) { const db = load(); db.grocery = db.grocery.filter(g => g.id !== id); save(db); },
       async clearChecked() { const db = load(); db.grocery = db.grocery.filter(g => !g.checked); save(db); },
       async clearAll() { const db = load(); db.grocery = []; save(db); },
+      async removeForPlan(planId) { const db = load(); db.grocery = db.grocery.filter(g => g.plan_id !== planId); save(db); },
+    },
+    plan: {
+      async list(from, to) { return clone(load().plan.filter(p => p.day >= from && p.day <= to)).sort((a, b) => a.day.localeCompare(b.day)); },
+      async add(rows) {
+        const db = load();
+        const made = rows.map(r => ({ meal: 'dinner', ...r, id: crypto.randomUUID(), created_at: new Date().toISOString() }));
+        db.plan.push(...made); save(db); return clone(made);
+      },
+      async update(id, patch) { const db = load(); Object.assign(db.plan.find(p => p.id === id), patch); save(db); },
+      async remove(id) { const db = load(); db.plan = db.plan.filter(p => p.id !== id); db.grocery = db.grocery.filter(g => g.plan_id !== id); save(db); },
     },
   };
 }
