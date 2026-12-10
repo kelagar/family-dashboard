@@ -1,5 +1,5 @@
-import { createStore, DEMO, toEmail } from './data.js';
-import { parseLine, parseLines, toLine, formatIngredient, formatQty, amountText, scaleQty, AISLES, guessAisle, itemKey } from './ingredients.js';
+import { createStore, DEMO, toEmail } from './data.js?v=1796872487';
+import { parseLine, parseLines, toLine, formatIngredient, formatQty, amountText, scaleQty, AISLES, guessAisle, itemKey } from './ingredients.js?v=1796872487';
 
 // Capture auth links (invite / password reset) before Supabase consumes the URL.
 const NEEDS_PASSWORD = /type=(invite|recovery)/.test(location.hash);

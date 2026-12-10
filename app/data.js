@@ -1,8 +1,8 @@
 // Data layer: Supabase when configured, otherwise a browser-only demo store.
-import { SUPABASE_URL, SUPABASE_KEY, USERNAME_DOMAIN } from './config.js';
+import { SUPABASE_URL, SUPABASE_KEY, USERNAME_DOMAIN } from './config.js?v=1796872487';
 
 export const toEmail = v => (v = v.trim().toLowerCase()).includes('@') ? v : `${v}@${USERNAME_DOMAIN}`;
-import { SAMPLES } from './samples.js';
+import { SAMPLES } from './samples.js?v=1796872487';
 
 export const DEMO = !SUPABASE_URL || !SUPABASE_KEY;
 
