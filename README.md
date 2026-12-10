@@ -17,7 +17,7 @@ A small private website for the family. The home screen holds tiles; the first t
 - **Data:** Supabase (personal account, separate from KNGX Studios). Tables `recipes`, `grocery_items`, `family_members`; photos in the private `recipe-photos` bucket.
 - **Supabase project:** `family-dashboard` (ref `dacypwpbldtxinyzqghb`), personal account. This folder is linked, so `supabase db query --linked "..."` works from here.
 - **Who can get in:** only emails in `family_members`. Everyone shares the same recipes and list.
-- **Usernames:** a sign-in name without `@` means `<name>@example.com`. Those users change their password in the Supabase dashboard, not by email.
+- **Usernames:** a sign-in name without `@` means `<name>@icloud.com` (`USERNAME_DOMAIN` in `app/config.js`). Others sign in with their full email.
 - **Adding family:** invite them in Supabase (Authentication → Users → Invite) and add their email:
   `insert into public.family_members (email, name) values ('name@example.com', 'Name');`
   The invite email lets them choose a password.

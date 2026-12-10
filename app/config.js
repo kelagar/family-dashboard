@@ -4,6 +4,6 @@
 export const SUPABASE_URL = 'https://dacypwpbldtxinyzqghb.supabase.co';
 export const SUPABASE_KEY = 'sb_publishable_GhUp_T2c4rps8ooGOxRvCA_zxRMdK50';
 
-// Sign-in names without an @ become <name>@USERNAME_DOMAIN behind the scenes
-// (example.com is reserved and never receives mail). Family invited by real email just use their email.
-export const USERNAME_DOMAIN = 'example.com';
+// A sign-in name without an @ becomes <name>@USERNAME_DOMAIN, so "kelagar" works as a username.
+// Everyone else signs in with their full email.
+export const USERNAME_DOMAIN = 'icloud.com';

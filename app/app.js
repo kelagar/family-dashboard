@@ -1,4 +1,4 @@
-import { createStore, DEMO } from './data.js';
+import { createStore, DEMO, toEmail } from './data.js';
 import { parseLine, parseLines, toLine, formatIngredient, formatQty, amountText, scaleQty, AISLES, guessAisle, itemKey } from './ingredients.js';
 
 // Capture auth links (invite / password reset) before Supabase consumes the URL.
@@ -91,8 +91,7 @@ function viewLogin(msg = '') {
   $('#forgot').onclick = async () => {
     const email = $('[name=email]').value.trim();
     if (!email) return ($('.msg').textContent = 'Type your email first.');
-    if (!email.includes('@')) return ($('.msg').textContent = 'Usernames reset their password in Supabase. Ask Adi.');
-    try { await store.auth.sendReset(email); $('.msg').textContent = 'Check your email for a reset link.'; }
+        try { await store.auth.sendReset(toEmail(email)); $('.msg').textContent = 'Check your email for a reset link.'; }
     catch (err) { $('.msg').textContent = err.message; }
   };
 }
@@ -121,7 +120,7 @@ function viewNotFamily() {
   app.innerHTML = `<main class="wrap narrow login">
     <div class="logo">🚪</div>
     <h1>Not on the family list</h1>
-    <p class="muted">${esc(user.email.replace('@example.com', ''))} can sign in but isn't on the family list yet. Ask Adi to add you.</p>
+    <p class="muted">${esc(user.email)} can sign in but isn't on the family list yet. Ask Adi to add you.</p>
     <button class="btn" id="out">Sign out</button>
   </main>`;
   $('#out').onclick = () => store.auth.signOut();
