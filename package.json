@@ -1,0 +1,6 @@
+{
+  "name": "family-dashboard",
+  "private": true,
+  "type": "module",
+  "scripts": { "export": "node scripts/export.mjs" }
+}
