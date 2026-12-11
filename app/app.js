@@ -1,5 +1,5 @@
-import { createStore, DEMO, toEmail } from './data.js?v=1796996391';
-import { parseLine, parseLines, toLine, formatIngredient, formatQty, amountText, scaleQty, AISLES, guessAisle, itemKey } from './ingredients.js?v=1796996391';
+import { createStore, DEMO, toEmail } from './data.js?v=1797016296';
+import { parseLine, parseLines, toLine, formatIngredient, formatQty, amountText, scaleQty, AISLES, guessAisle, itemKey } from './ingredients.js?v=1797016296';
 
 // Capture auth links (invite / password reset) before Supabase consumes the URL.
 const NEEDS_PASSWORD = /type=(invite|recovery)/.test(location.hash);
@@ -160,7 +160,12 @@ let calWeek = mondayOf(new Date());
 
 async function viewHome() {
   const from = ymd(calWeek), to = ymd(addDays(calWeek, 6));
-  const [recipes, grocery, plans] = await Promise.all([store.recipes.list(), store.grocery.list(), store.plan.list(from, to)]);
+  const [recipes, grocery, plans, admin] = await Promise.all([
+    store.recipes.list(), store.grocery.list(), store.plan.list(from, to),
+    isAdmin ? adminHomeData() : null,
+  ]);
+  const rems = admin?.reminders || [];
+  const win = admin?.status;
   const rmap = new Map(recipes.map(r => [r.id, r]));
   const toBuy = groupGrocery(grocery).filter(g => !g.checked).length;
   const today = ymd(new Date());
@@ -172,31 +177,47 @@ async function viewHome() {
   const days = [...Array(7)].map((_, i) => ymd(addDays(calWeek, i)));
   const dayHtml = d => {
     const list = plans.filter(p => p.day === d).sort((a, b) => MEALS.indexOf(a.meal) - MEALS.indexOf(b.meal));
+    const dayRems = rems.filter(r => r.due_date === d);
     const dt = fromYmd(d);
     return `<div class="cday ${d === today ? 'today' : ''} ${d < today ? 'past' : ''}">
       <div class="cday-head"><span class="cdow">${dt.toLocaleDateString(undefined, { weekday: 'short' })}</span><span class="cnum">${dt.getDate()}</span></div>
       <div class="cday-meals">
+        ${dayRems.map(r => `<button class="crem ${admin.pending.has(r.reminder_id) ? 'pending' : ''}" data-rid="${esc(r.reminder_id || '')}" title="${esc(r.list_name)}"><span class="cmeal-k">${admin.pending.has(r.reminder_id) ? '⏳' : '🔔'}</span><span class="cmeal-t">${r.due_time ? `<b>${esc(remTime(r))}</b> ` : ''}${esc(r.title)}</span></button>`).join('')}
         ${list.map(p => { const r = rmap.get(p.recipe_id); return `<button class="cmeal m-${p.meal}" data-id="${p.id}"><span class="cmeal-k">${MEAL_ICON[p.meal]}</span><span class="cmeal-t">${esc(r ? r.title : p.title || 'Meal')}</span></button>`; }).join('')}
         <button class="cadd" data-day="${d}" aria-label="Add a meal on ${dt.toDateString()}">＋</button>
       </div>
     </div>`;
   };
 
-  app.innerHTML = `${DEMO ? '<div class="demo">Demo mode: data is saved in this browser only</div>' : ''}
-  <main class="wrap">
+  const signOut = DEMO ? '' : '<button class="link" id="out">Sign out</button>';
+  const top = isAdmin ? `
+    <div class="home-top admin-top">
+      <div>
+        <p class="hdate">${esc(new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }))}</p>
+        <h1 class="big">${hello}${admin.name ? `, ${esc(admin.name)}` : ''}</h1>
+      </div>
+      ${signOut}
+    </div>
+    ${agendaHtml(admin, today)}` : `
     <div class="home-top">
       <div><p class="muted">${hello}</p><h1 class="big">Family Dashboard</h1></div>
-      ${DEMO ? '' : '<button class="link" id="out">Sign out</button>'}
-    </div>
+      ${signOut}
+    </div>`;
+  const outsideSync = isAdmin && win && (to < win.window_from || from > win.window_to);
+
+  app.innerHTML = `${DEMO ? '<div class="demo">Demo mode: data is saved in this browser only</div>' : ''}
+  <main class="wrap">
+    ${top}
     <section class="cal card">
       <div class="cal-head">
-        <div><h2>Meal calendar</h2><p class="muted small">${range}</p></div>
+        <div><h2>${isAdmin ? 'Calendar' : 'Meal calendar'}</h2><p class="muted small">${range}${isAdmin ? ' · meals and reminders' : ''}</p></div>
         <div class="cal-nav">
           <button class="btn sm" id="wprev" aria-label="Previous week">‹</button>
           <button class="btn sm" id="wtoday" ${isThisWeek ? 'disabled' : ''}>This week</button>
           <button class="btn sm" id="wnext" aria-label="Next week">›</button>
         </div>
       </div>
+      ${outsideSync ? '<p class="muted small calnote">Reminders sync for this week and next only, so this week shows meals only.</p>' : ''}
       <div class="cal-grid">${days.map(dayHtml).join('')}</div>
     </section>
     <div class="tiles">
@@ -213,6 +234,140 @@ async function viewHome() {
   $('#wtoday').onclick = () => { calWeek = mondayOf(new Date()); viewHome(); };
   $$('.cadd').forEach(b => b.onclick = () => addMealModal(b.dataset.day, recipes));
   $$('.cmeal').forEach(b => b.onclick = () => { const p = plans.find(x => x.id === b.dataset.id); mealModal(p, rmap.get(p.recipe_id)); });
+  if (isAdmin) {
+    $$('[data-rid]').forEach(b => b.onclick = () => { const r = rems.find(x => x.reminder_id === b.dataset.rid); if (r) reminderModal(r, admin); });
+    $$('[data-need]').forEach(b => b.onclick = () => briefItemModal(admin.needs[Number(b.dataset.need)], admin));
+  }
+}
+
+// ---------- admin home: greeting name, agenda ----------
+const remTime = r => r.due_time ? new Date(`${r.due_date}T${r.due_time.slice(0, 5)}`).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '';
+
+// Each part loads on its own, so one failing (say, no brief yet) doesn't hide the rest.
+async function adminHomeData() {
+  const today = ymd(new Date());
+  const [me, reminders, status, brief, actions] = await Promise.all([
+    store.auth.me().catch(() => null),
+    store.reminders.list().catch(e => { console.error(e); return null; }),
+    store.reminders.status().catch(() => null),
+    store.briefs.get(today).catch(() => null),
+    store.actions.list(today).catch(e => { console.error(e); return []; }),
+  ]);
+  const pending = new Map(actions.filter(a => a.status === 'pending' && a.reminder_id).map(a => [a.reminder_id, a]));
+  const dismissed = new Set(actions.filter(a => a.kind === 'dismiss').map(a => a.item_key));
+  const problems = actions.filter(a => a.status === 'failed' || a.status === 'not_found');
+  const created = actions.filter(a => a.status === 'pending' && a.kind === 'create');
+  const allNeeds = Array.isArray(brief?.content?.needs_you_first) ? brief.content.needs_you_first : [];
+  const needs = allNeeds.map(n => typeof n === 'string' ? { title: n } : n || {}).filter(n => !dismissed.has(needKey(n)));
+  return { name: me?.greeting_name || me?.name || '', reminders: reminders || [], remindersFailed: !reminders, status, brief, needs, pending, problems, created, today };
+}
+const needKey = n => txt(n.title).trim().slice(0, 500);
+
+const ACTION_TEXT = {
+  complete: () => 'Marking done…',
+  delete: () => 'Deleting…',
+  reschedule: a => `Moving to ${dayLabel(a.due_date)}${a.due_time ? ` ${remTime(a)}` : ''}…`,
+};
+
+function agendaHtml(admin, today) {
+  const byTime = (a, b) => a.due_date.localeCompare(b.due_date) || (a.due_time || '').localeCompare(b.due_time || '');
+  const overdue = admin.reminders.filter(r => r.due_date < today).sort(byTime);
+  const dueToday = admin.reminders.filter(r => r.due_date === today).sort((a, b) => (a.due_time ? 0 : 1) - (b.due_time ? 0 : 1) || byTime(a, b));
+  const remLi = (r, late) => {
+    const p = admin.pending.get(r.reminder_id);
+    return `<li class="ag-item ${late ? 'late' : ''} ${p ? 'pending' : ''} ${p && p.kind !== 'reschedule' ? 'gone' : ''}">
+      <span class="ag-when">${late ? `<span class="badge late">Overdue</span><span class="ag-sub">${esc(dayLabel(r.due_date))}</span>` : r.due_time ? esc(remTime(r)) : '<span class="ag-sub">Today</span>'}</span>
+      <span class="ag-what"><b>${esc(r.title)}</b><span class="ag-src">${p ? `⏳ ${esc(ACTION_TEXT[p.kind](p))}` : `🔔 ${esc(r.list_name)}`}</span></span>
+      ${r.reminder_id ? `<button class="ag-act" data-rid="${esc(r.reminder_id)}" aria-label="Options for ${esc(r.title)}">⋯</button>` : ''}</li>`;
+  };
+  const needLi = (o, i) => {
+    const link = safeLink(o.link);
+    return `<li class="ag-item">
+      <span class="ag-when"><span class="ag-sub">☀️ Brief</span></span>
+      <span class="ag-what"><b>${esc(txt(o.title))}</b>${o.detail ? `<span class="bdetail">${esc(txt(o.detail))}</span>` : ''}<span class="ag-src">${o.project ? `${esc(txt(o.project))} · ` : ''}Morning brief${link ? ` · <a class="blink" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open ↗</a>` : ''}</span></span>
+      <button class="ag-act" data-need="${i}" aria-label="Options for ${esc(txt(o.title))}">⋯</button></li>`;
+  };
+  const items = [...overdue.map(r => remLi(r, true)), ...dueToday.map(r => remLi(r, false)), ...admin.needs.map(needLi)];
+  const syncedAt = admin.status?.synced_at ? new Date(admin.status.synced_at) : null;
+  const stale = !syncedAt || Date.now() - syncedAt > 30 * 60e3;
+  const when = syncedAt && syncedAt.toLocaleString(undefined, syncedAt.toDateString() === new Date().toDateString() ? { hour: 'numeric', minute: '2-digit' } : { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const syncText = admin.remindersFailed ? 'Couldn’t load reminders.'
+    : syncedAt ? `Reminders synced ${when}${stale ? '. The Mac hasn’t synced lately; it needs to be on and awake.' : ''}`
+    : 'Reminders haven’t synced from the Mac yet.';
+  const waiting = admin.pending.size + admin.created.length;
+  const problems = admin.problems.map(a => `<li>${esc(a.title || 'A reminder')}: ${esc(a.status === 'not_found' ? 'not found in Apple Reminders (already done or deleted?)' : a.error || 'couldn’t be changed')}</li>`).join('');
+  return `<section class="card agenda">
+    <div class="sec-head"><h2>Agenda</h2><a class="btn sm" href="#/brief">☀️ Full brief</a></div>
+    ${items.length ? `<ul class="ag-list">${items.join('')}</ul>` : '<p class="muted">Nothing due today.</p>'}
+    ${waiting ? `<p class="small ag-wait">⏳ ${waiting} change${waiting === 1 ? '' : 's'} waiting for the Mac. They reach Apple Reminders within 5 minutes while it’s awake.</p>` : ''}
+    ${problems ? `<div class="small ag-problems"><b>Couldn’t apply:</b><ul>${problems}</ul></div>` : ''}
+    <p class="small ag-foot ${stale || admin.remindersFailed ? 'warn' : 'muted'}">${esc(syncText)}${admin.brief ? '' : ' No morning brief yet today.'}</p>
+  </section>`;
+}
+
+// Date + optional time picker with quick picks, shared by "move" and "remind me another day".
+function laterFields(r) {
+  const tomorrow = ymd(addDays(new Date(), 1));
+  const nextMon = ymd(addDays(mondayOf(new Date()), 7));
+  const time = r?.due_time ? r.due_time.slice(0, 5) : '09:00';
+  return `<div class="later">
+    <div class="chips"><button type="button" class="chip" data-d="${tomorrow}">Tomorrow</button><button type="button" class="chip" data-d="${nextMon}">Next Monday</button></div>
+    <div class="row2"><label>Day<input type="date" name="day" value="${tomorrow}" min="${ymd(new Date())}" required></label>
+    <label>Time <span class="hint">(empty = all day)</span><input type="time" name="time" value="${time}"></label></div></div>`;
+}
+function wireLater(m) {
+  m.$$('.later .chip').forEach(c => c.onclick = () => { m.$('[name=day]').value = c.dataset.d; m.$$('.later .chip').forEach(x => x.classList.toggle('on', x === c)); });
+}
+async function queue(rows, msg) {
+  try { await store.actions.add(rows); toast(msg); viewHome(); }
+  catch (e) { console.error(e); toast('Couldn’t save that. Try again.'); }
+}
+
+function reminderModal(r, admin) {
+  const p = admin.pending.get(r.reminder_id);
+  const when = `${r.due_date < admin.today ? 'Overdue · ' : ''}${dayLabel(r.due_date)}${r.due_time ? ` · ${remTime(r)}` : ''}`;
+  const m = modal(r.title, `
+    <p class="muted">🔔 ${esc(r.list_name)} · ${esc(when)}</p>
+    ${p ? `<p class="ag-wait small">⏳ ${esc(ACTION_TEXT[p.kind](p))} The Mac applies it within 5 minutes.</p>` : `
+    <button class="btn primary" id="rdone">✓ Mark done</button>
+    <form class="mform" id="rmove"><b>Remind me another day</b>${laterFields(r)}
+      <div class="actions end"><button class="btn" type="submit">📅 Move</button></div></form>
+    <button class="btn danger" id="rdel">🗑 Delete</button>
+    <p class="muted small">Changes go to Apple Reminders within 5 minutes.</p>`}`);
+  if (p) return;
+  wireLater(m);
+  const base = { reminder_id: r.reminder_id, title: r.title };
+  m.$('#rdone').onclick = () => { m.close(); queue([{ ...base, kind: 'complete' }], 'Marked done. Updating Apple Reminders…'); };
+  m.$('#rdel').onclick = () => { if (confirm(`Delete “${r.title}” from Apple Reminders? This can’t be undone.`)) { m.close(); queue([{ ...base, kind: 'delete' }], 'Deleting from Apple Reminders…'); } };
+  m.$('#rmove').onsubmit = e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    m.close();
+    queue([{ ...base, kind: 'reschedule', due_date: f.get('day'), due_time: f.get('time') || null }], `Moving to ${dayLabel(f.get('day'))}…`);
+  };
+}
+
+// Brief items aren't in Apple Reminders: done/delete hide them here; "another day" makes a real reminder.
+function briefItemModal(n, admin) {
+  if (!n) return;
+  const title = txt(n.title);
+  const dismiss = { kind: 'dismiss', brief_date: admin.today, item_key: needKey(n), title };
+  const m = modal(title, `
+    <p class="muted">☀️ From today’s morning brief${n.project ? ` · ${esc(txt(n.project))}` : ''}</p>
+    ${n.detail ? `<p>${esc(txt(n.detail))}</p>` : ''}
+    <button class="btn primary" id="bdone">✓ Done</button>
+    <form class="mform" id="blater"><b>Remind me another day</b> <span class="hint">Adds it to Apple Reminders</span>${laterFields(null)}
+      <div class="actions end"><button class="btn" type="submit">📅 Add reminder</button></div></form>
+    <button class="btn danger" id="bdel">🗑 Remove from today</button>`);
+  wireLater(m);
+  m.$('#bdone').onclick = () => { m.close(); queue([dismiss], 'Done'); };
+  m.$('#bdel').onclick = () => { if (confirm(`Remove “${title}” from today’s agenda?`)) { m.close(); queue([dismiss], 'Removed'); } };
+  m.$('#blater').onsubmit = e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    m.close();
+    queue([{ kind: 'create', title, due_date: f.get('day'), due_time: f.get('time') || null }, dismiss], `Adding a reminder for ${dayLabel(f.get('day'))}…`);
+  };
 }
 
 function addMealModal(day, recipes) {
@@ -761,7 +916,9 @@ async function viewBrief(date) {
   const longDate = d => fromYmd(d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
   const c = b?.content || {};
   const needs = Array.isArray(c.needs_you_first) ? c.needs_you_first : [];
-  const projects = Array.isArray(c.projects) ? c.projects : [];
+  // Most important first: the routine's priority (1 = top), and anything with no update at the bottom.
+  const rank = p => (p?.no_update === true ? 1e6 : 0) + (Number.isFinite(Number(p?.priority)) && p?.priority !== null && p?.priority !== '' ? Number(p.priority) : 1e3);
+  const projects = (Array.isArray(c.projects) ? c.projects : []).map((p, i) => [p, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(x => x[0]);
   const linkHtml = u => safeLink(u) ? ` <a class="blink" href="${esc(safeLink(u))}" target="_blank" rel="noopener noreferrer">Open ↗</a>` : '';
 
   const needHtml = n => {
@@ -771,7 +928,7 @@ async function viewBrief(date) {
   const projHtml = p => {
     const quiet = p?.no_update === true;
     return `<section class="card bproject ${quiet ? 'quiet' : ''}">
-      <div class="sec-head"><h2>${esc(txt(p?.name) || 'Project')}</h2>${quiet ? '<span class="badge none">No update</span>' : '<span class="badge new">Updated</span>'}</div>
+      ${p?.group ? `<span class="bproj">${esc(txt(p.group))}</span>` : ''}<div class="sec-head"><h2>${esc(txt(p?.name) || 'Project')}</h2>${quiet ? '<span class="badge none">No update</span>' : '<span class="badge new">Updated</span>'}</div>
       ${p?.status ? `<p><span class="blabel">Where it stands</span>${esc(txt(p.status))}</p>` : ''}
       ${p?.next_step ? `<p><span class="blabel">Next step</span>${esc(txt(p.next_step))}</p>` : ''}
       ${quiet && !p?.status && !p?.next_step ? '<p class="muted small">Nothing new since the last brief.</p>' : ''}

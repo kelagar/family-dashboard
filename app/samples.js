@@ -1,5 +1,5 @@
 // Two starter recipes. Used by demo mode, and seeded into Supabase once.
-import { parseLines } from './ingredients.js?v=1796996391';
+import { parseLines } from './ingredients.js?v=1797016296';
 
 export const SAMPLES = [
   {

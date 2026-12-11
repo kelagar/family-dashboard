@@ -13,6 +13,9 @@ Everything is connected: planning a recipe on the calendar (from the calendar's 
 | `supabase/schema.sql` | Tables, security rules and the photo bucket. Run once on a new project. |
 | `supabase/002_meal_plan.sql` | Meal calendar table, and the link from grocery items to planned meals. Run after schema.sql. |
 | `supabase/003_morning_brief.sql` | Admin flag on `family_members` and the admin-only `morning_briefs` table. Run after 002. |
+| `supabase/004_reminders.sql` | Admin-only `reminders` table, the Mac sync function, and `greeting_name`. Run after 003. |
+| `supabase/005_reminder_actions.sql` | Done / delete / move from the site, applied by the Mac job. Run after 004. |
+| `scripts/reminders-sync/` | Mac job (every 5 min) that syncs Apple Reminders with the database. |
 | `scripts/export.mjs` | Writes `export/recipes.json` and `export/recipes.md` from the database. |
 | `export/` | Latest plain-text backup of all recipes. |
 
@@ -41,8 +44,29 @@ on conflict (brief_date) do update set content = excluded.content;
 
 `content` must have `needs_you_first` and `projects` arrays (the database rejects anything else):
 - `needs_you_first`: `{ title, detail?, project?, link? }`
-- `projects`: `{ name, no_update, status?, next_step?, link? }`; `no_update: true` shows the "No update" flag.
+- `projects`: `{ name, priority, no_update, status?, next_step?, group?, link? }`, one per project section (list below).
+  - `priority`: 1 = most important today. The page sorts by it, and puts `no_update: true` sections last whatever their priority.
+  - `status` = where it stands, `next_step` = the next step. `no_update: true` when nothing moved (shows "No update").
+  - `group`: `"KNGX Studios client"` for client sections.
 - `headline` (optional): one-line summary under the date.
+
+Project sections (use these exact names; add a section when a new client or project folder appears):
+`Personal` (includes Maple and the Family Dashboard), `LubeVan`, `KNGX Studios` (the studio's own work), one per client with `group: "KNGX Studios client"`: `Star Cakes`, `WhatsMyQ`; then `Kravn'`, `Storeforce`, `3D Prints`, `Auto`, `Diet`.
+
+How to set `priority` each day: something that needs Adi today, or is due soonest, comes first; then active work with a clear next step; then the rest. A project with nothing new gets `no_update: true`.
+
+## Admin home screen and Apple Reminders
+
+Admin accounts get their own home screen: today's date, a greeting (`family_members.greeting_name`, else `name`), an **Agenda** (overdue and today's Apple Reminders, plus `needs_you_first` from today's morning brief) with a **Full brief** button (the Morning brief page, project sections sorted by priority), and a **Calendar** week view with meals and reminders. Everyone else keeps the normal home screen.
+
+Reminders come from a job on the Mac (`scripts/reminders-sync/`, schema in `supabase/004_reminders.sql`):
+
+- Runs every 5 minutes and at login (launchd agent `dashboard.family.reminders-sync`). First it applies changes made on the site, then it copies open reminders, from all lists, that are overdue or due through the end of next week, replacing what's in `public.reminders`.
+- **Changes from the site** (`supabase/005_reminder_actions.sql`): on the admin home screen each Agenda or calendar reminder has Mark done, Move to another day (moves the due time and its alert) and Delete (asks first). The site queues them in `public.reminder_actions` (admin only) and shows them as pending until the Mac applies them. Morning brief items: Done or Remove hides them on the site only; "Remind me another day" creates a real reminder in the default list.
+- Only Apple's ID for each reminder, its title, list name and due date/time leave the Mac.
+- Only admins can read the table; nobody can write it from the website. The job calls `public.sync_reminders()` with a sync token kept in the Mac's Keychain (`family-dashboard-reminders-sync`); the database stores only its SHA-256 hash, in the unexposed `private` schema.
+- Install or update: `scripts/reminders-sync/install.sh`. New token: `install.sh --new-token`, then put the printed hash into `private.sync_tokens` (see 004). The first run asks for Reminders access: click Allow.
+- Log: `~/Library/Logs/FamilyDashboard/reminders-sync.log`. Run now: `launchctl kickstart gui/$(id -u)/dashboard.family.reminders-sync`.
 
 ## Adding or editing recipes with Claude
 

@@ -1,8 +1,8 @@
 // Data layer: Supabase when configured, otherwise a browser-only demo store.
-import { SUPABASE_URL, SUPABASE_KEY, USERNAME_DOMAIN } from './config.js?v=1796996391';
+import { SUPABASE_URL, SUPABASE_KEY, USERNAME_DOMAIN } from './config.js?v=1797016296';
 
 export const toEmail = v => (v = v.trim().toLowerCase()).includes('@') ? v : `${v}@${USERNAME_DOMAIN}`;
-import { SAMPLES } from './samples.js?v=1796996391';
+import { SAMPLES } from './samples.js?v=1797016296';
 
 export const DEMO = !SUPABASE_URL || !SUPABASE_KEY;
 
@@ -31,6 +31,32 @@ async function supabaseStore() {
       async setPassword(password) { ok(await sb.auth.updateUser({ password })); },
       async isFamily() { return ok(await sb.rpc('is_family')); },
       async isAdmin() { return ok(await sb.rpc('is_admin')); },
+      // The signed-in person's row on the family list (name, greeting_name).
+      async me() {
+        const { data } = await sb.auth.getSession();
+        const email = (data.session?.user?.email || '').toLowerCase();
+        const rows = ok(await sb.from('family_members').select('*'));
+        return rows.find(r => (r.email || '').toLowerCase() === email) ?? null;
+      },
+    },
+    // Admin only: copied from Apple Reminders by the Mac job. Everyone else gets no rows.
+    reminders: {
+      async list() { return ok(await sb.from('reminders').select('reminder_id, title, list_name, due_date, due_time').order('due_date').order('due_time', { nullsFirst: true })); },
+      async status() { return ok(await sb.from('reminders_sync').select('*').maybeSingle()); },
+    },
+    // Admin only: done / delete / move / new reminder, applied by the Mac job; 'dismiss' hides a brief item.
+    actions: {
+      // Pending ones, today's brief dismissals, and problems from the last day.
+      async list(today) {
+        const since = new Date(Date.now() - 864e5).toISOString();
+        return ok(await sb.from('reminder_actions').select('*')
+          .or(`status.eq.pending,and(kind.eq.dismiss,brief_date.eq.${today}),and(status.in.(failed,not_found),applied_at.gte.${since})`)
+          .order('id'));
+      },
+      async add(rows) {
+        rows = rows.map(r => ({ ...r, status: r.kind === 'dismiss' ? 'applied' : 'pending' }));
+        ok(await sb.from('reminder_actions').insert(rows));
+      },
     },
     // Admin only: the database returns no rows to anyone else.
     briefs: {
@@ -113,6 +139,20 @@ function demoStore() {
       async signIn() {}, async signOut() {}, async sendReset() {}, async setPassword() {},
       async isFamily() { return true; },
       async isAdmin() { return true; },
+      async me() { return { name: 'Demo', greeting_name: 'Alex' }; },
+    },
+    reminders: {
+      async list() { return clone(DEMO_REMINDERS()); },
+      async status() { return { synced_at: new Date(Date.now() - 3 * 60000).toISOString(), window_from: demoDay(365), window_to: demoDay(-13) }; },
+    },
+    // Demo: actions stay pending (there's no Mac to apply them).
+    actions: {
+      async list(today) { const d = load(); return clone((d.actions || []).filter(a => a.status === 'pending' || (a.kind === 'dismiss' && a.brief_date === today))); },
+      async add(rows) {
+        const db = load(); db.actions ||= [];
+        for (const r of rows) db.actions.push({ ...r, id: db.actions.length + 1, status: r.kind === 'dismiss' ? 'applied' : 'pending', created_at: new Date().toISOString() });
+        save(db);
+      },
     },
     briefs: {
       async dates() { return DEMO_BRIEFS.map(b => b.brief_date); },
@@ -183,9 +223,21 @@ const DEMO_BRIEFS = [0, 1].map(n => ({
       { title: 'Reply about the shoot date', project: 'Kravn' },
     ],
     projects: [
-      { name: 'Kravn', status: 'Video 3 is edited.', next_step: 'Post it Thursday.' },
-      { name: 'LubeVan', no_update: true },
-      { name: 'Star Cakes', status: 'Menu draft sent.', next_step: 'Wait for feedback.' },
+      { name: "Kravn'", no_update: true, priority: 4 },
+      { name: 'LubeVan', status: 'Two bookings this week.', next_step: 'Confirm Saturday slot.', priority: 2 },
+      { name: 'Star Cakes', group: 'KNGX Studios client', status: 'Menu draft sent.', next_step: 'Reply to feedback by noon.', priority: 1 },
+      { name: 'Personal', status: 'Car registration is overdue.', next_step: 'Renew online.', priority: 3 },
     ],
   },
 }));
+
+// Sample reminders for demo mode, relative to today.
+const DEMO_REMINDERS = () => [
+  { reminder_id: 'demo-1', title: 'Renew car registration', list_name: 'Errands', due_date: demoDay(2), due_time: null },
+  { reminder_id: 'demo-2', title: 'Call the vet about Maple', list_name: 'Personal', due_date: demoDay(0), due_time: '09:30:00' },
+  { reminder_id: 'demo-3', title: 'Send the Star Cakes invoice', list_name: 'Work', due_date: demoDay(0), due_time: '14:00:00' },
+  { reminder_id: 'demo-4', title: 'Take out recycling', list_name: 'Home', due_date: demoDay(0), due_time: null },
+  { reminder_id: 'demo-5', title: 'Pick up dry cleaning', list_name: 'Errands', due_date: demoDay(-1), due_time: '17:00:00' },
+  { reminder_id: 'demo-6', title: 'Book oil change', list_name: 'Errands', due_date: demoDay(-3), due_time: null },
+  { reminder_id: 'demo-7', title: 'Dentist', list_name: 'Personal', due_date: demoDay(-6), due_time: '08:00:00' },
+];
