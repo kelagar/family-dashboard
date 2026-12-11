@@ -1,5 +1,5 @@
-import { createStore, DEMO, toEmail } from './data.js?v=1797016296';
-import { parseLine, parseLines, toLine, formatIngredient, formatQty, amountText, scaleQty, AISLES, guessAisle, itemKey } from './ingredients.js?v=1797016296';
+import { createStore, DEMO, toEmail } from './data.js?v=1797016970';
+import { parseLine, parseLines, toLine, formatIngredient, formatQty, amountText, scaleQty, AISLES, guessAisle, itemKey } from './ingredients.js?v=1797016970';
 
 // Capture auth links (invite / password reset) before Supabase consumes the URL.
 const NEEDS_PASSWORD = /type=(invite|recovery)/.test(location.hash);
@@ -221,9 +221,13 @@ async function viewHome() {
       <div class="cal-grid">${days.map(dayHtml).join('')}</div>
     </section>
     <div class="tiles">
-      <a class="tile t-recipes" href="#/recipes"><span class="tile-icon">🍲</span><span class="tile-name">Recipes</span><span class="tile-sub">${recipes.length} saved</span></a>
-      <a class="tile t-grocery" href="#/grocery"><span class="tile-icon">🛒</span><span class="tile-name">Grocery list</span><span class="tile-sub">${toBuy ? `${toBuy} to buy` : grocery.length ? 'All done' : 'Empty'}</span></a>
-      ${isAdmin ? '<a class="tile t-brief" href="#/brief"><span class="tile-icon">☀️</span><span class="tile-name">Morning brief</span><span class="tile-sub">Only you can see this</span></a>' : ''}
+      <section class="tile t-food" aria-label="Food">
+        <span class="tile-name"><span class="food-icon">🍽️</span> Food</span>
+        <div class="food-parts">
+          <a class="food-part t-grocery" href="#/grocery"><span class="tile-icon">🛒</span><span class="tile-name">Groceries</span><span class="tile-sub">${toBuy ? `${toBuy} to buy` : grocery.length ? 'All done' : 'Empty'}</span></a>
+          <a class="food-part t-recipes" href="#/recipes"><span class="tile-icon">🍲</span><span class="tile-name">Recipes list</span><span class="tile-sub">${recipes.length} saved</span></a>
+        </div>
+      </section>
       <div class="tile t-soon"><span class="tile-icon">＋</span><span class="tile-name">More soon</span><span class="tile-sub">Ask Claude to add a page</span></div>
     </div>
   </main>`;
