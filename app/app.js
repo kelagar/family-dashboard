@@ -1,11 +1,11 @@
-import { createStore, DEMO, toEmail } from './data.js?v=1796873804';
-import { parseLine, parseLines, toLine, formatIngredient, formatQty, amountText, scaleQty, AISLES, guessAisle, itemKey } from './ingredients.js?v=1796873804';
+import { createStore, DEMO, toEmail } from './data.js?v=1796996391';
+import { parseLine, parseLines, toLine, formatIngredient, formatQty, amountText, scaleQty, AISLES, guessAisle, itemKey } from './ingredients.js?v=1796996391';
 
 // Capture auth links (invite / password reset) before Supabase consumes the URL.
 const NEEDS_PASSWORD = /type=(invite|recovery)/.test(location.hash);
 
 const app = document.getElementById('app');
-let store, user;
+let store, user, isAdmin = false;
 const ui = { search: '', tag: '', sort: 'new' };
 let selecting = false;
 const selected = new Set();
@@ -76,6 +76,8 @@ const routes = [
   [/^#\/cook\/([\w-]+)$/, viewCook],
   [/^#\/grocery$/, viewGrocery],
   [/^#\/grocery\/add$/, viewGroceryAdd],
+  [/^#\/brief$/, () => viewBrief(null)],
+  [/^#\/brief\/(\d{4}-\d{2}-\d{2})$/, viewBrief],
 ];
 
 async function route() {
@@ -200,6 +202,7 @@ async function viewHome() {
     <div class="tiles">
       <a class="tile t-recipes" href="#/recipes"><span class="tile-icon">🍲</span><span class="tile-name">Recipes</span><span class="tile-sub">${recipes.length} saved</span></a>
       <a class="tile t-grocery" href="#/grocery"><span class="tile-icon">🛒</span><span class="tile-name">Grocery list</span><span class="tile-sub">${toBuy ? `${toBuy} to buy` : grocery.length ? 'All done' : 'Empty'}</span></a>
+      ${isAdmin ? '<a class="tile t-brief" href="#/brief"><span class="tile-icon">☀️</span><span class="tile-name">Morning brief</span><span class="tile-sub">Only you can see this</span></a>' : ''}
       <div class="tile t-soon"><span class="tile-icon">＋</span><span class="tile-name">More soon</span><span class="tile-sub">Ask Claude to add a page</span></div>
     </div>
   </main>`;
@@ -743,6 +746,65 @@ async function viewGroceryAdd() {
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && location.hash === '#/grocery' && user) viewGrocery(); });
 
+// ---------- morning brief (admin only; the database enforces it) ----------
+const safeLink = u => /^https?:\/\//i.test(String(u || '').trim()) ? String(u).trim() : '';
+const txt = v => typeof v === 'string' ? v : v == null ? '' : String(v);
+
+async function viewBrief(date) {
+  if (!isAdmin) return go('#/');
+  const [dates, b] = await Promise.all([store.briefs.dates(), store.briefs.get(date)]);
+  const today = ymd(new Date());
+  const shown = b?.brief_date || date;
+  const i = dates.indexOf(shown);
+  const older = i >= 0 ? dates[i + 1] : dates.find(d => shown && d < shown);
+  const newer = i > 0 ? dates[i - 1] : i < 0 && shown ? [...dates].reverse().find(d => d > shown) : null;
+  const longDate = d => fromYmd(d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  const c = b?.content || {};
+  const needs = Array.isArray(c.needs_you_first) ? c.needs_you_first : [];
+  const projects = Array.isArray(c.projects) ? c.projects : [];
+  const linkHtml = u => safeLink(u) ? ` <a class="blink" href="${esc(safeLink(u))}" target="_blank" rel="noopener noreferrer">Open ↗</a>` : '';
+
+  const needHtml = n => {
+    const o = typeof n === 'string' ? { title: n } : n || {};
+    return `<li>${o.project ? `<span class="bproj">${esc(txt(o.project))}</span>` : ''}<b>${esc(txt(o.title))}</b>${o.detail ? `<span class="bdetail">${esc(txt(o.detail))}</span>` : ''}${linkHtml(o.link)}</li>`;
+  };
+  const projHtml = p => {
+    const quiet = p?.no_update === true;
+    return `<section class="card bproject ${quiet ? 'quiet' : ''}">
+      <div class="sec-head"><h2>${esc(txt(p?.name) || 'Project')}</h2>${quiet ? '<span class="badge none">No update</span>' : '<span class="badge new">Updated</span>'}</div>
+      ${p?.status ? `<p><span class="blabel">Where it stands</span>${esc(txt(p.status))}</p>` : ''}
+      ${p?.next_step ? `<p><span class="blabel">Next step</span>${esc(txt(p.next_step))}</p>` : ''}
+      ${quiet && !p?.status && !p?.next_step ? '<p class="muted small">Nothing new since the last brief.</p>' : ''}
+      ${linkHtml(p?.link)}
+    </section>`;
+  };
+
+  app.innerHTML = `${header('Morning brief')}
+  <main class="wrap narrow brief">
+    <div class="bnav">
+      <button class="btn sm" id="bolder" ${older ? '' : 'disabled'} aria-label="Older brief">‹ Older</button>
+      <select id="bpick" aria-label="Pick a day">${dates.map(d => `<option value="${d}" ${d === shown ? 'selected' : ''}>${esc(dayLabel(d))}${d === today ? ' (today)' : ''}</option>`).join('') || '<option>No briefs yet</option>'}</select>
+      <button class="btn sm" id="bnewer" ${newer ? '' : 'disabled'} aria-label="Newer brief">Newer ›</button>
+    </div>
+    ${b ? `
+      <p class="muted small">${shown === today ? 'Today' : 'Past day'}${b.updated_at ? ` · written ${new Date(b.updated_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}</p>
+      <h1 class="big">${esc(longDate(shown))}</h1>
+      ${!date && shown !== today ? `<p class="bwarn">No brief for today yet. Showing the latest one.</p>` : ''}
+      ${c.headline ? `<p class="lead">${esc(txt(c.headline))}</p>` : ''}
+      <section class="card bneeds">
+        <h2>Needs you first</h2>
+        ${needs.length ? `<ul>${needs.map(needHtml).join('')}</ul>` : '<p class="muted">Nothing needs you first.</p>'}
+      </section>
+      ${projects.map(projHtml).join('')}`
+    : `<p class="empty">${date ? `No brief for ${esc(dayLabel(date))}.` : 'No briefs yet. The morning routine will add one each day.'}</p>`}
+  </main>`;
+
+  const open = d => go(d === dates[0] ? '#/brief' : `#/brief/${d}`);
+  $('#bolder').onclick = () => older && open(older);
+  $('#bnewer').onclick = () => newer && open(newer);
+  $('#bpick').onchange = e => dates.includes(e.target.value) && open(e.target.value);
+}
+
 // ---------- boot ----------
 async function boot() {
   store = await createStore();
@@ -750,7 +812,7 @@ async function boot() {
   store.auth.onChange(async (event, u) => {
     const was = user?.email; user = u;
     if (event === 'PASSWORD_RECOVERY') return viewSetPassword();
-    if (event === 'SIGNED_OUT') return viewLogin();
+    if (event === 'SIGNED_OUT') { isAdmin = false; return viewLogin(); }
     if (event === 'SIGNED_IN' && was !== u?.email) return afterSignIn();
   });
   if (user) await afterSignIn(); else viewLogin();
@@ -761,6 +823,7 @@ async function afterSignIn() {
   if (!user) return viewLogin();
   if (NEEDS_PASSWORD && !sessionStorage.getItem('pwset')) { sessionStorage.setItem('pwset', '1'); return viewSetPassword(); }
   if (!(await store.auth.isFamily())) return viewNotFamily();
+  isAdmin = !!(await store.auth.isAdmin().catch(() => false));
   route();
 }
 

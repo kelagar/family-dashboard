@@ -1,8 +1,8 @@
 // Data layer: Supabase when configured, otherwise a browser-only demo store.
-import { SUPABASE_URL, SUPABASE_KEY, USERNAME_DOMAIN } from './config.js?v=1796873804';
+import { SUPABASE_URL, SUPABASE_KEY, USERNAME_DOMAIN } from './config.js?v=1796996391';
 
 export const toEmail = v => (v = v.trim().toLowerCase()).includes('@') ? v : `${v}@${USERNAME_DOMAIN}`;
-import { SAMPLES } from './samples.js?v=1796873804';
+import { SAMPLES } from './samples.js?v=1796996391';
 
 export const DEMO = !SUPABASE_URL || !SUPABASE_KEY;
 
@@ -30,6 +30,16 @@ async function supabaseStore() {
       async sendReset(email) { ok(await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname })); },
       async setPassword(password) { ok(await sb.auth.updateUser({ password })); },
       async isFamily() { return ok(await sb.rpc('is_family')); },
+      async isAdmin() { return ok(await sb.rpc('is_admin')); },
+    },
+    // Admin only: the database returns no rows to anyone else.
+    briefs: {
+      async dates() { return ok(await sb.from('morning_briefs').select('brief_date').order('brief_date', { ascending: false }).limit(366)).map(r => r.brief_date); },
+      async get(date) {
+        let q = sb.from('morning_briefs').select('*');
+        q = date ? q.eq('brief_date', date) : q.order('brief_date', { ascending: false }).limit(1);
+        return ok(await q.maybeSingle());
+      },
     },
     recipes: {
       async list() { return ok(await sb.from('recipes').select('*').order('created_at', { ascending: false })); },
@@ -102,6 +112,11 @@ function demoStore() {
       onChange(cb) { listeners.push(cb); },
       async signIn() {}, async signOut() {}, async sendReset() {}, async setPassword() {},
       async isFamily() { return true; },
+      async isAdmin() { return true; },
+    },
+    briefs: {
+      async dates() { return DEMO_BRIEFS.map(b => b.brief_date); },
+      async get(date) { return clone((date ? DEMO_BRIEFS.find(b => b.brief_date === date) : DEMO_BRIEFS[0]) ?? null); },
     },
     recipes: {
       async list() { return clone(load().recipes).sort((a, b) => b.created_at.localeCompare(a.created_at)); },
@@ -155,3 +170,22 @@ function demoStore() {
     },
   };
 }
+
+// Sample briefs for demo mode, newest first.
+const demoDay = n => { const d = new Date(); d.setDate(d.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const DEMO_BRIEFS = [0, 1].map(n => ({
+  brief_date: demoDay(n),
+  updated_at: new Date().toISOString(),
+  content: {
+    headline: n ? 'Quiet day.' : 'Two things need you before noon.',
+    needs_you_first: n ? [] : [
+      { title: 'Approve the invoice', detail: 'Due today.', project: 'Business' },
+      { title: 'Reply about the shoot date', project: 'Kravn' },
+    ],
+    projects: [
+      { name: 'Kravn', status: 'Video 3 is edited.', next_step: 'Post it Thursday.' },
+      { name: 'LubeVan', no_update: true },
+      { name: 'Star Cakes', status: 'Menu draft sent.', next_step: 'Wait for feedback.' },
+    ],
+  },
+}));

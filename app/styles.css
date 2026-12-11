@@ -219,3 +219,23 @@ body.noscroll { overflow: hidden; }
 .rcard.sel { outline: 3px solid var(--accent); }
 .rcard.sel .rcheck { background: var(--accent); border-color: var(--accent); }
 .selbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding: .75rem 1rem calc(.75rem + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); box-shadow: 0 -4px 14px rgba(0, 0, 0, .08); }
+
+/* ---------- morning brief ---------- */
+.t-brief { background: var(--soft); }
+.brief .bnav { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+.brief .bnav select { flex: 1; min-width: 0; }
+.brief h1.big { margin: 2px 0 8px; }
+.bwarn { background: var(--soft); padding: 8px 12px; border-radius: 10px; font-size: .9rem; }
+.bneeds { border-left: 4px solid var(--accent); }
+.bneeds ul { list-style: none; margin: 0; padding: 0; }
+.bneeds li { padding: 10px 0; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.bneeds li:first-child { border-top: 0; }
+.bproj { font-size: .75rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--accent); }
+.bdetail { flex-basis: 100%; color: var(--muted); font-size: .92rem; }
+.bproject p { margin: 6px 0; }
+.blabel { display: block; font-size: .75rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.bproject.quiet { opacity: .7; }
+.badge { font-size: .75rem; font-weight: 700; padding: 3px 10px; border-radius: 999px; white-space: nowrap; border: 1px solid var(--line); }
+.badge.none { background: var(--line); color: var(--ink); }
+.badge.new { color: var(--green); }
+.blink { font-size: .9rem; font-weight: 600; color: var(--accent); }
